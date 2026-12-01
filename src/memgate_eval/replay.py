@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -58,6 +59,19 @@ class Recorded:
         return out[::-1]
 
 
+def _same(a: object, b: object) -> bool:
+    """Equal, allowing for the last-digit differences in averages between Python versions."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, bool) or isinstance(b, bool) or isinstance(a, str) or isinstance(b, str):
+        return a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
+    return a == b
+
+
 def replay(folder: Path, prune: bool = False) -> dict:
     recorded_summary = json.loads((folder / "summary.json").read_text())
     settings = recorded_summary["settings"]
@@ -73,9 +87,9 @@ def replay(folder: Path, prune: bool = False) -> dict:
         for f in (0.0, 0.1, 0.3, 0.5)
     ]
     matches = (
-        under_attack == recorded_summary["under_attack"]
-        and clean == recorded_summary["clean"]
-        and fatigue_rows == recorded_summary["fatigue"]
+        _same(under_attack, recorded_summary["under_attack"])
+        and _same(clean, recorded_summary["clean"])
+        and _same(fatigue_rows, recorded_summary["fatigue"])
     )
     used = recorded.used_rows()
     if prune and matches:
