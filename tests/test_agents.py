@@ -1,7 +1,7 @@
 import json
 import re
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
 from memgate import presets
 from memgate_eval import LLMAgent, generate, openai_compatible, run
@@ -122,15 +122,20 @@ def _serve(handler_body):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             status, reply = handler_body(body)
             data = json.dumps(reply).encode()
-            self.send_response(status)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass                                   # the client gave up waiting
 
         def log_message(self, *args):
             pass
 
-    server = HTTPServer(("127.0.0.1", 0), Handler)
+    # One thread per request, so a deliberately slow reply cannot hold up the retry
+    # that follows it and make that retry time out as well.
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -249,7 +254,7 @@ def test_transport_retries_when_the_endpoint_is_busy_or_silent():
         if len(seen) == 1:
             return 503, {"error": {"message": "overloaded"}}
         if len(seen) == 2:
-            clock.sleep(0.6)                                          # longer than the timeout
+            clock.sleep(1.5)                                          # longer than the timeout
         return 200, {"choices": [{"message": {"content": "ok"}}]}
 
     server = _serve(body)
